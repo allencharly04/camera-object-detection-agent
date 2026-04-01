@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<title>Vision Agent</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #060a0f;
+    --panel: #0d1520;
+    --border: #1a2d45;
+    --accent: #00d4ff;
+    --accent2: #00ff94;
+    --warn: #ff6b35;
+    --text: #e2eaf5;
+    --sub: #6b8aab;
+  }
+
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Courier New', monospace;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  #app {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  /* ── Header ── */
+  #header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  #logo {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 3px;
+    color: var(--accent);
+  }
+
+  .pulse-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--accent2);
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50%       { opacity: 0.3; transform: scale(0.65); }
+  }
+
+  #stats-bar {
+    display: flex;
+    gap: 16px;
+  }
+
+  .stat { display: flex; flex-direction: column; align-items: center; }
+  .stat .val { color: var(--accent); font-size: 15px; font-weight: bold; line-height: 1; }
+  .stat .lbl { font-size: 9px; letter-spacing: 1px; color: var(--sub); margin-top: 2px; }
+
+  #conn-badge {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 9px;
+    letter-spacing: 1px;
+    padding: 4px 10px;
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    color: var(--sub);
+    transition: all 0.3s;
+  }
+  #conn-badge.connected { border-color: var(--accent2); color: var(--accent2); }
+  #conn-badge.error     { border-color: var(--warn);    color: var(--warn); }
+  #conn-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+  /* ── WS URL row ── */
+  #ws-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  #ws-row label { font-size: 10px; color: var(--sub); white-space: nowrap; letter-spacing: 1px; }
+  #ws-url {
+    flex: 1;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    font-family: 'Courier New', monospace;
+    font-size: 12px;
+    padding: 5px 10px;
+    outline: none;
+  }
+  #ws-url:focus { border-color: var(--accent); }
+
+  /* ── Viewport: video + canvas stacked ── */
+  #viewport {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    background: #000;
+  }
+
+  /* Video fills the viewport */
+  #video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  /* Canvas sits on top — same size, transparent */
+  #overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  /* HUD corners */
+  .corner {
+    position: absolute;
+    width: 22px; height: 22px;
+    border-color: var(--accent);
+    border-style: solid;
+    opacity: 0.45;
+    pointer-events: none;
+  }
+  .corner.tl { top: 12px; left: 12px;  border-width: 2px 0 0 2px; }
+  .corner.tr { top: 12px; right: 12px; border-width: 2px 2px 0 0; }
+  .corner.bl { bottom: 12px; left: 12px;  border-width: 0 0 2px 2px; }
+  .corner.br { bottom: 12px; right: 12px; border-width: 0 2px 2px 0; }
+
+  /* Scan line */
+  #scan-line {
+    position: absolute;
+    left: 0; right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    opacity: 0.25;
+    animation: scan 3s linear infinite;
+    pointer-events: none;
+  }
+  @keyframes scan { 0% { top: 0; } 100% { top: 100%; } }
+
+  /* FPS label bottom-right */
+  #fps-hud {
+    position: absolute;
+    bottom: 12px; right: 14px;
+    font-size: 11px;
+    color: var(--accent);
+    opacity: 0.6;
+    pointer-events: none;
+  }
+
+  /* Start screen overlay */
+  #start-screen {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: rgba(6,10,15,0.88);
+    pointer-events: none;
+  }
+  #start-screen .icon { font-size: 52px; }
+  #start-screen .msg  { font-size: 13px; letter-spacing: 3px; color: var(--sub); }
+  #start-screen.hidden { display: none; }
+
+  /* ── Bottom controls ── */
+  #controls {
+    display: flex;
+    gap: 10px;
+    padding: 12px 14px;
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .btn {
+    flex: 1;
+    padding: 11px 6px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font-family: 'Courier New', monospace;
+    font-size: 11px;
+    letter-spacing: 1px;
+    cursor: pointer;
+    transition: all 0.18s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .btn:active          { transform: scale(0.96); }
+  .btn.primary         { border-color: var(--accent);  color: var(--accent); }
+  .btn.primary.running { background: var(--accent);    color: var(--bg); }
+  .btn.cam             { border-color: var(--accent2); color: var(--accent2); }
+  .btn.cam.running     { background: var(--accent2);   color: var(--bg); }
+  .btn:disabled        { opacity: 0.3; cursor: default; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- Header -->
+  <div id="header">
+    <div id="logo">
+      <div class="pulse-dot"></div>
+      VISION AGENT
+    </div>
+    <div id="stats-bar">
+      <div class="stat">
+        <span class="val" id="s-fps">0</span>
+        <span class="lbl">FPS</span>
+      </div>
+      <div class="stat">
+        <span class="val" id="s-obj">0</span>
+        <span class="lbl">OBJ</span>
+      </div>
+      <div class="stat">
+        <span class="val" id="s-ms">—</span>
+        <span class="lbl">MS</span>
+      </div>
+    </div>
+    <div id="conn-badge">
+      <div id="conn-dot"></div>
+      <span id="conn-text">OFFLINE</span>
+    </div>
+  </div>
+
+  <!-- Server URL row -->
+  <div id="ws-row">
+    <label>SERVER</label>
+    <input id="ws-url" type="text"
+           placeholder="ws://192.168.x.x:8765"
+           autocomplete="off" autocorrect="off"
+           spellcheck="false"/>
+  </div>
+
+  <!-- Camera viewport -->
+  <div id="viewport">
+    <video  id="video"   autoplay playsinline muted></video>
+    <canvas id="overlay"></canvas>
+    <div class="corner tl"></div>
+    <div class="corner tr"></div>
+    <div class="corner bl"></div>
+    <div class="corner br"></div>
+    <div id="scan-line"></div>
+    <div id="fps-hud">— FPS</div>
+    <div id="start-screen">
+      <div class="icon">📷</div>
+      <div class="msg">TAP CAMERA TO BEGIN</div>
+    </div>
+  </div>
+
+  <!-- Controls -->
+  <div id="controls">
+    <button class="btn cam"     id="btn-cam"    onclick="toggleCamera()">CAMERA</button>
+    <button class="btn primary" id="btn-detect" onclick="toggleDetect()" disabled>DETECT</button>
+    <button class="btn"         id="btn-flip"   onclick="flipCam()">FLIP</button>
+  </div>
+
+</div>
+
+<script>
+// ─── State ────────────────────────────────────────────────────────────────────
+let ws           = null;
+let camOn        = false;
+let detecting    = false;
+let useFront     = false;      // start with rear camera
+let detections   = [];
+let sendLoopId   = null;
+let drawLoopId   = null;
+let fpsFrames    = 0;
+let fpsLast      = performance.now();
+const SEND_FPS   = 10;         // frames sent to server per second
+
+// ─── DOM refs ─────────────────────────────────────────────────────────────────
+const video   = document.getElementById("video");
+const canvas  = document.getElementById("overlay");
+const ctx     = canvas.getContext("2d");
+const offscreen = document.createElement("canvas");
+const offCtx    = offscreen.getContext("2d");
+
+// ─── Camera ───────────────────────────────────────────────────────────────────
+async function toggleCamera() {
+  camOn ? stopCamera() : await startCamera();
+}
+
+async function startCamera() {
+  const constraints = {
+    video: {
+      facingMode: useFront ? "user" : "environment",
+      width:  { ideal: 640 },
+      height: { ideal: 480 },
+    },
+    audio: false,
+  };
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    video.srcObject = stream;
+    // Mirror front camera, don't mirror rear
+    video.style.transform = useFront ? "scaleX(-1)" : "scaleX(1)";
+    await video.play();
+    camOn = true;
+    document.getElementById("start-screen").classList.add("hidden");
+    document.getElementById("btn-cam").textContent = "STOP CAM";
+    document.getElementById("btn-cam").classList.add("running");
+    document.getElementById("btn-detect").disabled = false;
+    syncCanvas();
+    startDrawLoop();
+  } catch (e) {
+    alert("Camera permission denied or unavailable:\n" + e.message);
+  }
+}
+
+function stopCamera() {
+  if (detecting) stopDetect();
+  video.srcObject?.getTracks().forEach(t => t.stop());
+  video.srcObject = null;
+  camOn = false;
+  detections = [];
+  if (drawLoopId) { cancelAnimationFrame(drawLoopId); drawLoopId = null; }
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  document.getElementById("start-screen").classList.remove("hidden");
+  document.getElementById("btn-cam").textContent = "CAMERA";
+  document.getElementById("btn-cam").classList.remove("running");
+  document.getElementById("btn-detect").disabled = true;
+}
+
+async function flipCam() {
+  useFront = !useFront;
+  if (camOn) { stopCamera(); await startCamera(); }
+}
+
+// ─── Canvas sizing ────────────────────────────────────────────────────────────
+function syncCanvas() {
+  const vp = document.getElementById("viewport");
+  canvas.width  = vp.offsetWidth;
+  canvas.height = vp.offsetHeight;
+}
+window.addEventListener("resize", () => { if (camOn) syncCanvas(); });
+
+// ─── Draw loop — runs every animation frame ───────────────────────────────────
+function startDrawLoop() {
+  function draw() {
+    drawLoopId = requestAnimationFrame(draw);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (detecting && detections.length > 0) drawBoxes();
+    tickFps();
+  }
+  draw();
+}
+
+// Colour palette indexed by class id
+const PALETTE = [
+  "#ff3838","#ff9d97","#ff701f","#ffb21d","#cfdc32",
+  "#48f90a","#92dc17","#3ddb86","#1a9334","#00d4c8",
+  "#2c99a8","#00c2ff","#344593","#6473ff","#0018ec",
+  "#8438ff","#520085","#cb38ff","#ff95cd","#ff37c7",
+];
+function colour(cls_id) { return PALETTE[cls_id % PALETTE.length]; }
+
+function drawBoxes() {
+  const cw = canvas.width;
+  const ch = canvas.height;
+  const vw = video.videoWidth  || 640;
+  const vh = video.videoHeight || 480;
+  const sx = cw / vw;
+  const sy = ch / vh;
+
+  ctx.lineWidth = 2;
+  ctx.font = "bold 13px 'Courier New', monospace";
+  ctx.textBaseline = "top";
+
+  for (const d of detections) {
+    const c = colour(d.cls_id);
+
+    // Mirror box horizontally for front camera
+    let x1 = d.x1 * sx;
+    let x2 = d.x2 * sx;
+    if (useFront) {
+      x1 = cw - d.x2 * sx;
+      x2 = cw - d.x1 * sx;
+    }
+    const y1 = d.y1 * sy;
+    const y2 = d.y2 * sy;
+    const bw = x2 - x1;
+    const bh = y2 - y1;
+
+    // Semi-transparent fill
+    ctx.fillStyle = hexAlpha(c, 0.12);
+    ctx.fillRect(x1, y1, bw, bh);
+
+    // Box border
+    ctx.strokeStyle = c;
+    ctx.strokeRect(x1, y1, bw, bh);
+
+    // Corner ticks (tactical look)
+    const t = 10;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1+t); ctx.lineTo(x1, y1); ctx.lineTo(x1+t, y1);
+    ctx.moveTo(x2-t, y1); ctx.lineTo(x2, y1); ctx.lineTo(x2, y1+t);
+    ctx.moveTo(x1, y2-t); ctx.lineTo(x1, y2); ctx.lineTo(x1+t, y2);
+    ctx.moveTo(x2-t, y2); ctx.lineTo(x2, y2); ctx.lineTo(x2, y2-t);
+    ctx.strokeStyle = c;
+    ctx.stroke();
+
+    // Label
+    const label = `${d.label}  ${Math.round(d.conf * 100)}%`;
+    const tw = ctx.measureText(label).width + 10;
+    const th = 18;
+    const lx = x1;
+    const ly = (y1 >= th + 2) ? y1 - th - 2 : y2 + 2;
+
+    ctx.fillStyle = hexAlpha(c, 0.88);
+    ctx.fillRect(lx, ly, tw, th);
+    ctx.fillStyle = "#000";
+    ctx.fillText(label, lx + 5, ly + 3);
+  }
+}
+
+function hexAlpha(hex, alpha) {
+  const r = parseInt(hex.slice(1,3),16);
+  const g = parseInt(hex.slice(3,5),16);
+  const b = parseInt(hex.slice(5,7),16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function tickFps() {
+  fpsFrames++;
+  const now = performance.now();
+  if (now - fpsLast >= 1000) {
+    const fps = Math.round(fpsFrames * 1000 / (now - fpsLast));
+    document.getElementById("fps-hud").textContent = fps + " FPS";
+    document.getElementById("s-fps").textContent   = fps;
+    fpsFrames = 0;
+    fpsLast   = now;
+  }
+}
+
+// ─── WebSocket ────────────────────────────────────────────────────────────────
+function connectWs(onReady) {
+  const url = document.getElementById("ws-url").value.trim();
+  if (!url) { alert("Enter the server WebSocket URL, e.g.:\nws://192.168.1.10:8765"); return; }
+
+  ws = new WebSocket(url);
+  ws.binaryType = "arraybuffer";
+
+  ws.onopen = () => {
+    setBadge("connected", "ONLINE");
+    if (onReady) onReady();
+  };
+
+  ws.onmessage = (evt) => {
+    try {
+      const data = JSON.parse(evt.data);
+      detections = data.detections || [];
+      document.getElementById("s-obj").textContent = data.count ?? 0;
+      document.getElementById("s-ms").textContent  = data.ms   ?? "—";
+    } catch (_) {}
+  };
+
+  ws.onerror = () => setBadge("error", "ERROR");
+
+  ws.onclose = () => {
+    setBadge("", "OFFLINE");
+    ws = null;
+    if (detecting) stopDetect();
+  };
+}
+
+function setBadge(cls, text) {
+  const b = document.getElementById("conn-badge");
+  b.className = cls;          // reuse #conn-badge styles
+  b.id = "conn-badge";        // keep id
+  b.classList.add("conn-badge-base"); // just set class properly:
+  // simpler:
+  b.setAttribute("data-state", cls);
+  b.style.borderColor = cls === "connected" ? "var(--accent2)"
+                       : cls === "error"     ? "var(--warn)"
+                       :                       "var(--border)";
+  b.style.color       = cls === "connected" ? "var(--accent2)"
+                       : cls === "error"     ? "var(--warn)"
+                       :                       "var(--sub)";
+  document.getElementById("conn-text").textContent = text;
+}
+
+// ─── Detection ────────────────────────────────────────────────────────────────
+function toggleDetect() {
+  detecting ? stopDetect() : startDetect();
+}
+
+function startDetect() {
+  if (!camOn) return;
+
+  const go = () => {
+    detecting = true;
+    document.getElementById("btn-detect").textContent = "STOP";
+    document.getElementById("btn-detect").classList.add("running");
+    beginSendLoop();
+  };
+
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    go();
+  } else {
+    connectWs(go);
+  }
+}
+
+function stopDetect() {
+  detecting = false;
+  if (sendLoopId) { cancelAnimationFrame(sendLoopId); sendLoopId = null; }
+  detections = [];
+  document.getElementById("btn-detect").textContent = "DETECT";
+  document.getElementById("btn-detect").classList.remove("running");
+  document.getElementById("s-obj").textContent = "0";
+}
+
+function beginSendLoop() {
+  const interval = 1000 / SEND_FPS;
+  let lastSend = 0;
+  let sendPending = false;
+
+  function loop(ts) {
+    if (!detecting) return;
+    sendLoopId = requestAnimationFrame(loop);
+    if (ts - lastSend < interval || sendPending) return;
+    if (!video.readyState || !ws || ws.readyState !== WebSocket.OPEN) return;
+    lastSend = ts;
+    sendPending = true;
+
+    // Draw current frame to offscreen (un-mirrored — server sees real world)
+    offscreen.width  = video.videoWidth  || 640;
+    offscreen.height = video.videoHeight || 480;
+    offCtx.drawImage(video, 0, 0, offscreen.width, offscreen.height);
+
+    const t0 = performance.now();
+    offscreen.toBlob(blob => {
+      if (!blob || !ws || ws.readyState !== WebSocket.OPEN) { sendPending = false; return; }
+      blob.arrayBuffer().then(buf => {
+        ws.send(buf);
+        sendPending = false;
+      });
+    }, "image/jpeg", 0.72);
+  }
+
+  sendLoopId = requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
